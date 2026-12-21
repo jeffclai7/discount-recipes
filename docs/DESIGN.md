@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Draft (revision 3: Kroger API replaces manual H-E-B deal uploads; single store) |
+| **Status** | Draft (revision 3: Kroger API replaces manual H-E-B deal uploads; single store. Dataset checks from M1 recorded) |
 | **Author** | jeffclai7 |
-| **Last updated** | 2026-12-19 |
+| **Last updated** | 2026-12-20 |
 
 ---
 
@@ -60,7 +60,8 @@ The recipe data comes from the Kaggle dataset **[Epicurious – Recipes with Rat
 | Property | Value |
 |---|---|
 | Kaggle ID | `hugodarwood/epirecipes` |
-| Size | ~20k recipes (~90 MB) |
+| Pinned version | **2** |
+| Size | 20,054 non-empty recipes, 199,030 ingredient lines (~90 MB) |
 | Last updated | 2017-02 |
 | License | Listed as **Unknown** |
 | Primary file | `full_format_recipes.json` |
@@ -69,7 +70,7 @@ The recipe data comes from the Kaggle dataset **[Epicurious – Recipes with Rat
 
 `epi_r.csv` has the same recipes as about 680 yes/no category columns. We don't need it, because the JSON already has `categories`.
 
-**Assumption to confirm in M1:** each ingredient is a free-text line that includes a quantity, e.g. `"2 (15-ounce) cans black beans, rinsed"`. The costing design depends on this.
+**Quantities (confirmed in M1, 2026-12-20):** each ingredient is a free-text line, e.g. `"2 (15-ounce) cans black beans, rinsed"`. In version 2, **91%** of the 199,030 lines start with a digit or fraction character. This is a rough check: it doesn't count spelled-out quantities ("one", "a pinch"), and most lines without a number are staples such as "salt and pepper". The costing design can rely on quantities.
 
 **Known data-quality issues** (the ETL must handle all of them):
 - duplicate titles and empty or all-null records
@@ -81,18 +82,19 @@ The recipe data comes from the Kaggle dataset **[Epicurious – Recipes with Rat
 The dataset is downloaded with the Kaggle API, through the [`kagglehub`](https://github.com/Kaggle/kagglehub) library, inside the ETL:
 
 ```python
+DATASET_VERSION = 2
 path = kagglehub.dataset_download(f"hugodarwood/epirecipes/versions/{DATASET_VERSION}")
 ```
 
-- **The version is pinned**, so every environment loads the same data. Without a pinned version, kagglehub may contact Kaggle on every run to check for a newer one.
+- **The version is pinned to 2**, so every environment loads the same data. Without a pinned version, kagglehub may contact Kaggle on every run to check for a newer one.
 - **The cache lives inside the project.** kagglehub caches in `~/.cache/kagglehub` by default; we set `KAGGLEHUB_CACHE=data/kagglehub` (in `.env`, loaded by the ETL at startup) so the download stays in the project's gitignored `data/` folder. The first run downloads about 90 MB; later runs find that version in the cache and make no network calls.
 - **Kaggle only serves files; it can't answer queries.** The ETL loads the data into our database, and the API server never calls Kaggle.
-- **Credentials** (`KAGGLE_USERNAME` / `KAGGLE_KEY`, or `~/.kaggle/kaggle.json`) are needed only where the ETL runs.
+- **No credentials are needed.** kagglehub downloads public datasets anonymously; this was confirmed in M1. If Kaggle ever starts requiring sign-in for this dataset, set `KAGGLE_API_TOKEN` (created under Kaggle → Settings → API) where the ETL runs.
 - **Production** runs the ETL as a Render one-off job that loads Postgres (§10). It does not run when the server starts.
 - **License:** because the license is unknown, no dataset content is ever committed or republished. That includes test fixtures and evaluation files (see below and §11). The README credits the source.
 
 #### Test fixtures
-CI never downloads the dataset and never needs Kaggle secrets. Tests use about 50 **handwritten, made-up recipes** in the same JSON format, stored in `backend/tests/fixtures/recipes_sample.json`. Because they're written by hand, they're free of license concerns, and every edge case is there on purpose:
+CI never downloads the dataset. Tests use about 50 **handwritten, made-up recipes** in the same JSON format, stored in `backend/tests/fixtures/recipes_sample.json`. Because they're written by hand, they're free of license concerns, and every edge case is there on purpose:
 
 - package sizes inside a quantity (`2 (15-ounce) cans`)
 - ranges (`2–3 garlic cloves`) and mixed fractions (`1 1/2 pounds`)
@@ -624,10 +626,10 @@ discount-recipes/
 ├── render.yaml       # Render blueprint (API, Postgres, static site, daily sync)
 ├── docker-compose.yml
 ├── .gitignore        # includes .env and data/
-└── .env.example      # KAGGLEHUB_CACHE=data/kagglehub, KAGGLE_*, KROGER_CLIENT_ID, KROGER_CLIENT_SECRET, KROGER_LOCATION_ID, PRICE_SOURCE, DATABASE_URL, ADMIN_API_KEY
+└── .env.example      # KAGGLEHUB_CACHE=data/kagglehub, KROGER_CLIENT_ID, KROGER_CLIENT_SECRET, KROGER_LOCATION_ID, PRICE_SOURCE, DATABASE_URL, ADMIN_API_KEY
 ```
 
-The ETL entry point is `python -m backend.etl --dataset-version <N>`, and the price sync is `python -m backend.sync`. `PRICE_SOURCE=kroger|fake` chooses the price source.
+The ETL entry point is `python -m backend.etl` (`--dataset-version <N>` overrides the pinned version 2), and the price sync is `python -m backend.sync`. `PRICE_SOURCE=kroger|fake` chooses the price source.
 
 ### Testing
 - **Unit tests (pytest):** fast, isolated, table-driven (`@pytest.mark.parametrize`) tests:
@@ -653,7 +655,7 @@ The ETL entry point is `python -m backend.etl --dataset-version <N>`, and the pr
 2. **frontend:** ESLint → tsc → Vitest → `vite build`
 3. **e2e:** install Chromium → start the app → run Playwright → upload the trace if it fails
 
-Branch protection on `main` requires all three to pass. CI never needs Kaggle or Kroger credentials.
+Branch protection on `main` requires all three to pass. CI never needs Kroger credentials.
 
 ### Deployment (Render)
 Everything is hosted on [Render](https://render.com/), defined in a `render.yaml` blueprint and **set up in M1** (deploy early):
@@ -662,7 +664,7 @@ Everything is hosted on [Render](https://render.com/), defined in a `render.yaml
 - **Frontend:** a Render static site serving the `vite build` output, with an SPA rewrite rule (`/*` → `/index.html`) so React Router URLs work on refresh.
 - **CORS:** the API allows the static site's origin.
 - **Auto-deploy:** merges to `main` deploy automatically once CI passes.
-- **ETL:** runs as a Render one-off job with `KAGGLE_USERNAME` / `KAGGLE_KEY` stored as secrets.
+- **ETL:** runs as a Render one-off job. It needs no Kaggle secrets.
 - **Daily price sync:** a Render cron job runs `python -m backend.sync`, with the Kroger credentials stored as secrets. The API service has them too, for manual syncs and product search.
 - **Free tier caveats:** the free web service sleeps when idle, so the first visit after a quiet period is slow to wake, and the free Postgres tier has limits. Cron jobs may not be free. Check current pricing; upgrading is a configuration change, not a code change.
 
@@ -719,7 +721,7 @@ The evaluations are one-off measurements of how well each part works on **real d
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Ingredient lines lack reliable quantities (assumption in §4.1 is wrong) | High | Confirm in M1 before building costing. If wrong, fall back to a relative score weighted by ingredient category |
+| Ingredient lines lack reliable quantities | Low (was High) | **Checked in M1:** 91% of lines start with a quantity (§4.1). Lines that can't be parsed are marked unpriced, and `priced_fraction` shows the coverage |
 | Kroger's terms restrict storing or publicly displaying prices | High | Read the Acceptable Use Policy in M1 before building on it; keep only two syncs; if public display isn't allowed, run the public demo on made-up prices from `FakePriceSource` |
 | Kroger API data differs from the third-party docs, or prices and sizes are often missing | High | Test ~20 ingredients in M1; use fallback prices; the `PriceSource` interface allows another source |
 | Kroger API down, changed or rate-limited | Medium | Serve the last successful sync with its "prices as of" time; retries with backoff; a daily call budget |
