@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Draft (revision 3: Kroger API replaces manual H-E-B deal uploads; single store. Dataset checks from M1 recorded) |
 | **Author** | jeffclai7 |
-| **Last updated** | 2026-12-20 |
+| **Last updated** | 2026-12-23 |
 
 ---
 
@@ -105,7 +105,9 @@ CI never downloads the dataset. Tests use about 50 **handwritten, made-up recipe
 
 ### 4.2 Kroger prices
 
-Prices come from Kroger's public API. The details below come from third-party copies of its documentation ([Products API](https://www.val.town/embed/x/bgschiller/personalShopper/docs/kroger-products.md), [`kroger-api` client](https://github.com/CupOfOwls/kroger-api)), so M1 confirms them against the live API before anything is built on them.
+Prices come from Kroger's public **Products API**. The details below come from the example request and response in Kroger's Products API documentation, and from third-party copies of it ([Products API](https://www.val.town/embed/x/bgschiller/personalShopper/docs/kroger-products.md), [`kroger-api` client](https://github.com/CupOfOwls/kroger-api)). The example uses placeholder values, so M1 confirms them against the live API before anything is built on them.
+
+Kroger also lists a **Catalog API** (v1 and v2), but it appears to be available only to partners with a signed agreement, so it isn't used.
 
 | Property | Value |
 |---|---|
@@ -116,9 +118,30 @@ Prices come from Kroger's public API. The details below come from third-party co
 | Price fields | `regular` and `promo`, under `items[].price` |
 | Package fields | `size` (text, e.g. `"1 gal"`) and `soldBy` (e.g. `"unit"`) |
 
+#### Response fields
+A product in the response has an `items` list; each item carries its own price, size and `soldBy`.
+
+| Field | Use |
+|---|---|
+| `upc` (same as `productId` in the example) | **Used:** `upc`, the product key |
+| `description` | **Used:** `name`, the text the matcher scores (§7.3) |
+| `brand` | **Used:** `brand`; removed from the name before matching |
+| `items[].price.regular`, `items[].price.promo` | **Used:** `regular_price`, `promo_price`. This is the configured store's price |
+| `items[].size`, `items[].soldBy` | **Used:** `size_text`, `sold_by` |
+| `categories` (e.g. `["Dairy"]`) | **Candidate:** filter out non-food products when matching (§7.3) |
+| `items[].price.effectiveDate`, `expirationDate` | **Candidate:** sale start and end dates, if live responses hold real dates (the example has `9999-12-31` placeholders) |
+| `items[].price.regularPerUnitEstimate`, `promoPerUnitEstimate` | **Candidate:** for weight-priced items, possibly the price per pound (§7.4) |
+| `itemInformation.netWeight`, `averageWeightPerUnit` (e.g. `"8.62 [lb_av]"`) | **Candidate:** package weight when `size` can't be parsed, or the weight of one unit for items sold each. Needs its own small unit parser |
+| `items[].inventory.stockLevel` | **Candidate:** skip out-of-stock products when matching |
+| `productPageURI` | **Candidate:** link to the product on kroger.com from the cost breakdown |
+| `items[].nationalPrice` | **Not used:** it isn't the configured store's price |
+| Aisle locations, images, nutrition, allergens, fulfillment, ratings | **Not used**, and not stored |
+
+Candidate fields are adopted, and added to `ProductPrice`, only after M1 shows what live responses contain.
+
 **What the API doesn't give us:**
 - **No "list all sales" endpoint was found.** We search for each ingredient and check whether its product has a promo price.
-- **No promo start or end dates were found.** The UI shows "prices as of" a time, not when a sale ends.
+- **Promo dates are unconfirmed.** The response has `effectiveDate` and `expirationDate` fields, but the documentation example holds only placeholders. Until M1 shows real dates, the UI shows "prices as of" a time, not when a sale ends.
 - **No offer type was found.** BOGO, multi-buy and digital-coupon savings may be missing, so savings can be understated.
 
 #### Single store
@@ -174,7 +197,11 @@ Run about 20 common ingredients against the real store and record:
 - how often `regular`, `promo` and a parseable `size` are returned
 - what `promo` contains when there is no sale (null, zero or the regular price)
 - the possible `soldBy` values, and whether weight-priced items are priced per pound
-- whether search results are relevant enough for automatic matching, and whether product categories are returned
+- what `regularPerUnitEstimate` and `promoPerUnitEstimate` contain for weight-priced items
+- whether `effectiveDate` and `expirationDate` hold real sale dates
+- whether a product ever has more than one entry in `items`, and if so, which one to use
+- whether search results are relevant enough for automatic matching, and whether `categories` is filled in reliably
+- how often `itemInformation` weights are present, and their unit formats
 - the maximum page size, and whether one `lookup` call can fetch several products
 
 ### 4.3 Fallback prices
@@ -451,7 +478,7 @@ effective_unit_price = effective_price / package size in base units
 | `sold_by` | Package size |
 |---|---|
 | `unit` | The parsed `size_text` |
-| `weight` | 1 lb, assuming the price is per pound (confirmed in M1) |
+| `weight` | 1 lb, assuming the price is per pound (confirmed in M1, possibly using `regularPerUnitEstimate`, §4.2) |
 
 ### 7.5 Costing (amount used)
 For each sync, every recipe with at least one ingredient on sale is costed:

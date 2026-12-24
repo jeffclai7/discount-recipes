@@ -37,9 +37,15 @@ Write a small script that searches for about 20 common ingredients at the chosen
 - [ ] How often `regular`, `promo` and a parseable `size` are returned
 - [ ] What `promo` contains when there is no sale (null, zero or the regular price)
 - [ ] The possible `soldBy` values, and whether weight-priced items are priced per pound
+- [ ] What `regularPerUnitEstimate` and `promoPerUnitEstimate` contain for weight-priced items
+- [ ] Whether `effectiveDate` and `expirationDate` hold real sale dates (the documentation example has `9999-12-31` placeholders)
+- [ ] Whether a product ever has more than one entry in `items`, and if so, which one to use
 - [ ] Whether search results are relevant enough for automatic matching
-- [ ] Whether product categories are returned
+- [ ] Whether `categories` is returned and filled in reliably
+- [ ] How often `itemInformation` weights (`netWeight`, `averageWeightPerUnit`) are present, and their unit formats
 - [ ] The maximum page size, and whether one lookup can fetch several products
+
+Use `items[].price` (the store's price), not `nationalPrice`.
 
 Don't commit raw Kroger responses.
 
